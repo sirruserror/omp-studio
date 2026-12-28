@@ -248,6 +248,22 @@ async function copyText(text, label = "Copied") {
   }
 }
 
+async function openExternalUrl(url) {
+  const target = String(url || "").trim();
+  if (!target) return;
+  try {
+    const t = window.__TAURI__;
+    if (t?.shell?.open) { await t.shell.open(target); return; }
+    if (t?.opener?.openUrl) { await t.opener.openUrl(target); return; }
+    if (t?.opener?.open) { await t.opener.open(target); return; }
+    if (t?.core?.invoke) {
+      try { await t.core.invoke("plugin:opener|open_url", { url: target }); return; } catch {}
+      try { await t.core.invoke("plugin:shell|open", { path: target }); return; } catch {}
+    }
+  } catch {}
+  window.open(target, "_blank", "noopener,noreferrer");
+}
+
 async function api(path, options = {}) {
   const url = new URL(path, "http://local");
   const method = (options.method || "GET").toUpperCase();
@@ -1696,18 +1712,20 @@ function flushChatRender() {
 }
 
 function scheduleChatRender(immediate = false) {
-  if (immediate) {
-    flushChatRender();
-    return;
-  }
   if (chatRenderQueued) return;
   chatRenderQueued = true;
-  requestAnimationFrame(() => {
+  const run = () => {
     chatRenderQueued = false;
     chatRenderQueuedTimer = null;
     if (state.view === "chat") renderMessages();
     renderLiveStats();
-  });
+  };
+  if (immediate) {
+    // Coalesce to next paint; avoids flooding the webview with sync layout on every token.
+    requestAnimationFrame(run);
+    return;
+  }
+  requestAnimationFrame(run);
 }
 
 function queueChipsHtml() {
@@ -3186,17 +3204,19 @@ function renderAppModal(modal) {
           <div class="modal-foot"><button class="btn primary" type="button" data-action="modal-close">Done</button></div>
         </div>
       </div>`;
-    case "open_url":
+    case "open_url": {
+      const link = modal.launchUrl || modal.url || "";
       return `<div class="modal-backdrop" data-modal-backdrop="app">
         <div class="modal small-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
           <div class="modal-head"><h2 id="modal-title">Open sign-in page</h2><button class="icon-btn" type="button" data-action="modal-close" aria-label="Close">${icon("x", 16)}</button></div>
           <div class="modal-body">
             <p class="modal-message">${esc(modal.instructions || "Open this link to continue signing in with your provider.")}</p>
-            <div class="path-box"><a href="${escAttr(modal.launchUrl || modal.url || "#")}" target="_blank" rel="noopener noreferrer">${esc(modal.launchUrl || modal.url || "Open link")}</a></div>
+            <div class="path-box"><a href="${escAttr(link)}" data-action="open-login-url" data-url="${escAttr(link)}">${esc(link || "Open link")}</a></div>
           </div>
-          <div class="modal-foot"><button class="btn primary" type="button" data-action="modal-close">Close</button></div>
+          <div class="modal-foot"><button class="btn ghost" type="button" data-action="modal-close">Close</button>${link ? `<button class="btn primary" type="button" data-action="open-login-url" data-url="${escAttr(link)}">${icon("external", 14)} Open page</button>` : ""}</div>
         </div>
       </div>`;
+    }
     case "image":
       return `<div class="modal-backdrop image-backdrop" data-modal-backdrop="app">
         <button class="icon-btn image-close" type="button" data-action="modal-close" aria-label="Close image">${icon("x", 18)}</button>
@@ -3212,21 +3232,23 @@ function renderLoginModal(flow) {
   const link = flow.launchUrl || flow.url || "";
   return `<div class="modal-backdrop" data-modal-backdrop="app">
     <div class="modal small-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <div class="modal-head"><div><div class="modal-kicker">Provider sign-in</div><h2 id="modal-title">${esc(flow.providerName || flow.providerId || "Provider")}</h2></div><button class="icon-btn" type="button" data-action="modal-close" aria-label="Close">${icon("x", 16)}</button></div>
+      <div class="modal-head"><div><div class="modal-kicker">Provider sign-in</div><h2 id="modal-title">${esc(flow.providerName || flow.providerId || "Provider")}</h2></div><button class="icon-btn" type="button" data-action="${status === "waiting" ? "cancel-login" : "modal-close"}" aria-label="Close">${icon("x", 16)}</button></div>
       <div class="modal-body">
         ${
           status === "success"
             ? `<div class="login-success">${icon("checkCircle", 22)}<div><strong>Signed in</strong><p>OMP stored the credentials for this provider.</p></div></div>`
             : status === "error"
               ? `<div class="login-error">${icon("circleAlert", 20)}<div><strong>Sign-in failed</strong><p>${esc(flow.error || "The provider did not complete sign-in.")}</p></div></div>`
-              : `<p class="modal-message">${link ? "Open the provider page in your browser to finish signing in. OMP Studio updates when the harness confirms the login." : "Starting the OMP login flow…"}</p>
-                 ${link ? `<div class="path-box"><a href="${escAttr(link)}" target="_blank" rel="noopener noreferrer">${esc(link.length > 72 ? `${link.slice(0, 72)}…` : link)}</a><button class="icon-btn tiny" type="button" data-action="copy-login-url" data-url="${escAttr(link)}" title="Copy URL">${icon("copy", 13)}</button></div>` : ""}
+              : status === "cancelled"
+                ? `<div class="login-error">${icon("circleAlert", 20)}<div><strong>Sign-in cancelled</strong><p>You can start again any time.</p></div></div>`
+                : `<p class="modal-message">${link ? "Open the provider page in your browser to finish signing in. OMP Studio updates when the harness confirms the login." : "Starting the OMP login flow…"}</p>
+                 ${link ? `<div class="path-box"><a href="${escAttr(link)}" data-action="open-login-url" data-url="${escAttr(link)}">${esc(link.length > 72 ? `${link.slice(0, 72)}…` : link)}</a><button class="icon-btn tiny" type="button" data-action="copy-login-url" data-url="${escAttr(link)}" title="Copy URL">${icon("copy", 13)}</button></div>` : ""}
                  ${flow.instructions ? `<p class="modal-message small">${esc(flow.instructions)}</p>` : ""}
                  <div class="login-wait">${icon("loader", 15, "spin")}<span>Waiting for OMP to complete sign-in…</span></div>
                  ${flow.note ? `<p class="modal-message small">${esc(flow.note)}</p>` : ""}`
         }
       </div>
-      <div class="modal-foot">${status === "success" ? `<button class="btn primary" type="button" data-action="modal-close">Done</button>` : `<button class="btn ghost" type="button" data-action="modal-close">Close</button>`}${link && status !== "success" ? `<a class="btn primary" href="${escAttr(link)}" target="_blank" rel="noopener noreferrer">${icon("external", 14)} Open page</a>` : ""}</div>
+      <div class="modal-foot">${status === "success" ? `<button class="btn primary" type="button" data-action="modal-close">Done</button>` : status === "waiting" ? `<button class="btn ghost" type="button" data-action="cancel-login">Cancel</button>` : `<button class="btn ghost" type="button" data-action="modal-close">Close</button>`}${link && status === "waiting" ? `<button class="btn primary" type="button" data-action="open-login-url" data-url="${escAttr(link)}">${icon("external", 14)} Open page</button>` : ""}</div>
     </div>
   </div>`;
 }
@@ -5167,7 +5189,7 @@ async function startLogin(providerId) {
   renderModalRoot();
   try {
     await rpc.send("login", { providerId }, 180000);
-    if (state.loginFlow?.providerId === providerId) {
+    if (state.loginFlow?.providerId === providerId && state.loginFlow.status === "waiting") {
       state.loginFlow.status = "success";
       state.loginFlow.url = "";
       renderModalRoot();
@@ -5178,11 +5200,12 @@ async function startLogin(providerId) {
     if (state.view === "models") renderModelsView();
     toast(`Signed in to ${provider?.name || providerId}`, "success", 3200);
   } catch (err) {
-    if (state.loginFlow?.providerId === providerId) {
+    if (state.loginFlow?.providerId === providerId && state.loginFlow.status === "waiting") {
       state.loginFlow.status = "error";
       state.loginFlow.error = errorMessage(err);
       renderModalRoot();
     }
+    if (state.loginFlow?.providerId === providerId && state.loginFlow.status === "cancelled") return;
     // A secret prompt from the provider rejects in RPC; show the real message.
     if (/secret/i.test(errorMessage(err))) {
       toast("This provider needs a terminal login with masked input. Run `omp login` instead.", "error", 6500);
@@ -5769,6 +5792,22 @@ async function handleAction(action, el, event) {
     case "copy-login-url":
       await copyText(el.dataset.url || "", "Sign-in URL copied");
       return;
+    case "open-login-url": {
+      const url = el.dataset.url || "";
+      if (url) await openExternalUrl(url);
+      return;
+    }
+    case "cancel-login":
+      if (state.loginFlow?.status === "waiting") {
+        const providerId = state.loginFlow.providerId;
+        state.loginFlow.status = "cancelled";
+        state.loginFlow.error = "Cancelled";
+        void rpc?.send("login_cancel", { providerId }, 5000).catch(() => {});
+        void rpc?.send("abort", {}, 5000).catch(() => {});
+      }
+      state.modal = null;
+      renderModalRoot();
+      return;
     case "view-image":
       state.modal = { type: "image", src: el.dataset.src || "", alt: "Attached image" };
       renderModalRoot();
@@ -6079,6 +6118,7 @@ function bindEvents() {
     }
     const action = trigger.dataset.action;
     if (trigger.disabled) return;
+    if (trigger.tagName === "A" || trigger.closest("a[data-action]")) event.preventDefault();
     if (state.popover && !target.closest(".popover") && !["toggle-model-menu", "toggle-thinking-menu"].includes(action)) {
       closePopover();
     }
