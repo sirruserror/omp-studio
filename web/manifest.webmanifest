@@ -1,0 +1,16 @@
+{
+  "name": "OMP Studio",
+  "short_name": "OMP Studio",
+  "description": "Desktop interface for the oh-my-pi coding agent harness.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#151820",
+  "theme_color": "#151820",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

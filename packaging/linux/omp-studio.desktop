@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OMP Studio
+Comment=Unofficial desktop GUI for oh-my-pi (OMP)
+Exec=omp-studio --cwd %f
+Icon=omp-studio
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=OMP Studio
