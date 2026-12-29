@@ -30,15 +30,15 @@ normal OMP profile.
 
 ## Install
 
+Linux only.
+
 - **Linux (generic):** `curl -fsSL https://raw.githubusercontent.com/sirruserror/omp-studio/main/scripts/install-linux.sh | bash`
 - **Arch:** `cd packaging/arch && makepkg -si`
 - **Debian/Ubuntu:** build with `./packaging/debian/build-deb.sh 0.1.0 amd64` then `sudo dpkg -i dist/*.deb`
 - **Fedora/RPM:** `packaging/rpm/omp-studio.spec`
 - **Nix:** `nix run github:sirruserror/omp-studio` (flake in `packaging/nix`)
-- **Windows:** `irm https://raw.githubusercontent.com/sirruserror/omp-studio/main/packaging/windows/install.ps1 | iex`
-- **macOS:** `curl -fsSL https://raw.githubusercontent.com/sirruserror/omp-studio/main/packaging/macos/install.sh | bash`
 
-Release artifacts are built by GitHub Actions (`.github/workflows/release.yml`) on tag push.
+Release workflow template: `packaging/release-workflow.yml` (move to `.github/workflows/release.yml` with a workflow-scoped token to enable tag-triggered releases).
 
 ## Run
 
